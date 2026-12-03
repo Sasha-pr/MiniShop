@@ -2,6 +2,26 @@
 
 @{
     ViewData["Title"] = "Обращения покупателей";
+
+    string selectedStatus = ViewBag.SelectedStatus as string ?? "Все";
+
+    int totalRequests = ViewBag.TotalRequests ?? 0;
+    int newCount = ViewBag.NewCount ?? 0;
+    int inProgressCount = ViewBag.InProgressCount ?? 0;
+    int waitingCount = ViewBag.WaitingCount ?? 0;
+    int resolvedCount = ViewBag.ResolvedCount ?? 0;
+
+    string GetStatusClass(string status)
+    {
+        return status switch
+        {
+            "Новое" => "status-new",
+            "В обработке" => "status-progress",
+            "Ожидает ответа пользователя" => "status-waiting",
+            "Решено" => "status-resolved",
+            _ => "status-other"
+        };
+    }
 }
 
 <div class="page-container">
@@ -10,20 +30,75 @@
         <p class="eyebrow">ПАНЕЛЬ СОТРУДНИКА</p>
         <h1>Обращения покупателей</h1>
         <p class="muted">
-            Просматривайте вопросы покупателей и отвечайте им в переписке.
+            Просматривайте вопросы покупателей, отвечайте им и отслеживайте статус каждого обращения.
         </p>
 
         <div class="hero-stats">
             <div class="stat-card">
                 <span class="stat-label">Всего обращений</span>
-                <strong class="stat-value">@Model.Count</strong>
+                <strong class="stat-value">@totalRequests</strong>
             </div>
+
             <div class="stat-card">
-                <span class="stat-label">Новые обращения</span>
-                <strong class="stat-value">
-                    @Model.Count(r => r.Status == "Новое")
-                </strong>
+                <span class="stat-label">Новые</span>
+                <strong class="stat-value">@newCount</strong>
             </div>
+
+            <div class="stat-card">
+                <span class="stat-label">В обработке</span>
+                <strong class="stat-value">@inProgressCount</strong>
+            </div>
+
+            <div class="stat-card">
+                <span class="stat-label">Ожидают ответа</span>
+                <strong class="stat-value">@waitingCount</strong>
+            </div>
+
+            <div class="stat-card">
+                <span class="stat-label">Решённые</span>
+                <strong class="stat-value">@resolvedCount</strong>
+            </div>
+        </div>
+    </section>
+
+    <section class="filter-section">
+        <h2>Фильтр обращений</h2>
+
+        <div class="filter-list">
+            <a asp-action="StaffRequests"
+               asp-route-status="Все"
+               class="filter-link @(selectedStatus == "Все" ? "filter-active" : "")">
+                Все
+                <span>@totalRequests</span>
+            </a>
+
+            <a asp-action="StaffRequests"
+               asp-route-status="Новое"
+               class="filter-link @(selectedStatus == "Новое" ? "filter-active" : "")">
+                Новые
+                <span>@newCount</span>
+            </a>
+
+            <a asp-action="StaffRequests"
+               asp-route-status="В обработке"
+               class="filter-link @(selectedStatus == "В обработке" ? "filter-active" : "")">
+                В обработке
+                <span>@inProgressCount</span>
+            </a>
+
+            <a asp-action="StaffRequests"
+               asp-route-status="Ожидает ответа пользователя"
+               class="filter-link @(selectedStatus == "Ожидает ответа пользователя" ? "filter-active" : "")">
+                Ожидают ответа
+                <span>@waitingCount</span>
+            </a>
+
+            <a asp-action="StaffRequests"
+               asp-route-status="Решено"
+               class="filter-link @(selectedStatus == "Решено" ? "filter-active" : "")">
+                Решённые
+                <span>@resolvedCount</span>
+            </a>
         </div>
     </section>
 
@@ -31,14 +106,39 @@
     {
         <section class="empty-state">
             <div class="empty-icon">✉</div>
-            <h2>Обращений пока нет</h2>
-            <p class="muted">
-                Когда покупатели отправят вопросы, они появятся здесь.
-            </p>
+
+            @if (selectedStatus == "Все")
+            {
+                <h2>Обращений пока нет</h2>
+                <p class="muted">
+                    Когда покупатели отправят вопросы, они появятся здесь.
+                </p>
+            }
+            else
+            {
+                <h2>Обращений с таким статусом нет</h2>
+                <p class="muted">
+                    Попробуйте выбрать другой статус.
+                </p>
+
+                <a asp-action="StaffRequests"
+                   asp-route-status="Все"
+                   class="button button-dark">
+                    Показать все обращения
+                </a>
+            }
         </section>
     }
     else
     {
+        <div class="list-heading">
+            <h2>
+                @(selectedStatus == "Все" ? "Все обращения" : selectedStatus)
+            </h2>
+
+            <span>@Model.Count</span>
+        </div>
+
         <div class="requests-list">
 
             @foreach (var request in Model)
@@ -50,19 +150,18 @@
                             <span class="request-number">
                                 ОБРАЩЕНИЕ №@request.Id
                             </span>
+
                             <h2>@request.UserName</h2>
                         </div>
 
-                        <span class="request-status
-                            @(request.Status == "Новое" ? "status-new" :
-                              request.Status == "В обработке" ? "status-progress" :
-                              "status-other")">
+                        <span class="request-status @GetStatusClass(request.Status)">
                             @request.Status
                         </span>
                     </div>
 
                     <div class="request-date">
                         <span>Дата создания</span>
+
                         <strong>
                             @request.CreatedAt.ToLocalTime().ToString("dd.MM.yyyy HH:mm")
                         </strong>
@@ -98,7 +197,7 @@
     }
 
     .hero {
-        margin-bottom: 30px;
+        margin-bottom: 25px;
     }
 
     .hero h1 {
@@ -129,7 +228,8 @@
         border: 1px solid #E5EAE5;
         border-radius: 14px;
         padding: 16px 22px;
-        min-width: 170px;
+        min-width: 145px;
+        flex: 1;
     }
 
     .stat-label {
@@ -142,6 +242,93 @@
     .stat-value {
         color: #263C35;
         font-size: 25px;
+    }
+
+    .filter-section {
+        background: #FFFFFF;
+        border: 1px solid #E5EAE5;
+        border-radius: 16px;
+        padding: 20px;
+        margin-bottom: 25px;
+    }
+
+    .filter-section h2 {
+        color: #263C35;
+        font-size: 17px;
+        margin: 0 0 14px;
+    }
+
+    .filter-list {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 9px;
+    }
+
+    .filter-link {
+        display: inline-flex;
+        align-items: center;
+        gap: 9px;
+        padding: 9px 13px;
+        border: 1px solid #E5EAE5;
+        border-radius: 22px;
+        color: #52665A;
+        text-decoration: none;
+        font-size: 13px;
+        transition: 0.2s;
+    }
+
+    .filter-link:hover {
+        background: #F5F6F2;
+        border-color: #C8D4CA;
+    }
+
+    .filter-link span {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        min-width: 20px;
+        height: 20px;
+        padding: 0 5px;
+        box-sizing: border-box;
+        border-radius: 20px;
+        background: #EEF0ED;
+        color: #52665A;
+        font-size: 11px;
+        font-weight: 700;
+    }
+
+    .filter-link.filter-active {
+        background: #263C35;
+        border-color: #263C35;
+        color: #FFFFFF;
+    }
+
+    .filter-link.filter-active span {
+        background: #FFFFFF;
+        color: #263C35;
+    }
+
+    .list-heading {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        margin-bottom: 15px;
+    }
+
+    .list-heading h2 {
+        color: #263C35;
+        font-size: 20px;
+        margin: 0;
+    }
+
+    .list-heading span {
+        color: #52665A;
+        background: #DCE8DF;
+        padding: 6px 11px;
+        border-radius: 20px;
+        font-size: 12px;
+        font-weight: 700;
     }
 
     .requests-list {
@@ -196,6 +383,16 @@
     .status-progress {
         background: #F2EBD8;
         color: #80652D;
+    }
+
+    .status-waiting {
+        background: #E5E9F4;
+        color: #4E5E83;
+    }
+
+    .status-resolved {
+        background: #E7EFE8;
+        color: #47704F;
     }
 
     .status-other {
@@ -273,6 +470,12 @@
         font-size: 20px;
     }
 
+    .empty-state .button {
+        display: inline-block;
+        margin-top: 12px;
+        text-decoration: none;
+    }
+
     @@media (max-width: 600px) {
         .request-card {
             padding: 17px;
@@ -284,7 +487,12 @@
         }
 
         .stat-card {
+            min-width: 110px;
+        }
+
+        .filter-link {
             flex: 1;
+            justify-content: space-between;
         }
     }
 </style>

@@ -24,12 +24,12 @@ public class ApplicationDbContext : IdentityDbContext
     public DbSet<ProductWaitlist> ProductWaitlists { get; set; } = null!;
     public DbSet<ChatMessage> ChatMessages { get; set; } = null!;
     public DbSet<ReturnRequest> ReturnRequests { get; set; } = null!;
-
     public DbSet<OrderStatusHistory> OrderStatusHistories { get; set; } = null!;
     public DbSet<SupportRequest> SupportRequests { get; set; } = null!;
-
-    // Новые обращения по товарам
     public DbSet<ProductSupportRequest> ProductSupportRequests { get; set; } = null!;
+
+    // История просмотров товаров
+    public DbSet<ProductViewHistory> ProductViewHistories { get; set; } = null!;
 
     protected override void OnModelCreating(ModelBuilder builder)
     {
@@ -88,5 +88,16 @@ public class ApplicationDbContext : IdentityDbContext
         builder.Entity<ProductSupportRequest>()
             .HasIndex(r => r.RequestNumber)
             .IsUnique();
+
+        // Один пользователь — одна запись истории для каждого товара
+        builder.Entity<ProductViewHistory>()
+            .HasIndex(v => new { v.UserId, v.ProductId })
+            .IsUnique();
+
+        builder.Entity<ProductViewHistory>()
+            .HasOne<Product>()
+            .WithMany()
+            .HasForeignKey(v => v.ProductId)
+            .OnDelete(DeleteBehavior.Cascade);
     }
 }

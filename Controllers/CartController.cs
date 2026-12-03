@@ -1,11 +1,11 @@
+
 using System.Text.Json;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.AspNetCore.Authorization;
 using MiniShop.Data;
 using MiniShop.Models;
-using MiniShop.Services;
-using Microsoft.AspNetCore.Authorization;
 
 namespace MiniShop.Controllers;
 
@@ -65,6 +65,22 @@ public class CartController : Controller
             .ToListAsync();
     }
 
+    // Создание уведомления для авторизованного пользователя
+    private void AddNotification(
+        string userId,
+        int productId,
+        string message)
+    {
+        _db.UserNotifications.Add(new UserNotification
+        {
+            UserId = userId,
+            ProductId = productId,
+            Message = message,
+            IsRead = false,
+            CreatedAt = DateTime.UtcNow
+        });
+    }
+
     [HttpGet]
     public async Task<IActionResult> Index()
     {
@@ -109,7 +125,34 @@ public class CartController : Controller
             SaveSessionCart(cart);
         }
 
+        var cartProductIds = cart
+            .Select(x => x.ProductId)
+            .ToList();
+
+        var cartCategories = await _db.Products
+            .Where(p => cartProductIds.Contains(p.Id))
+            .Select(p => p.Category)
+            .Distinct()
+            .ToListAsync();
+
+        var recommendations = new List<Product>();
+
+        if (cartCategories.Count > 0)
+        {
+            recommendations = await _db.Products
+                .Where(p =>
+                    cartCategories.Contains(p.Category) &&
+                    p.StockQuantity > 0)
+                .OrderByDescending(p => p.StockQuantity)
+                .ThenBy(p => p.Name)
+                .Take(40)
+                .ToListAsync();
+        }
+
+        ViewBag.Recommendations = recommendations;
+        ViewBag.CartProductIds = cartProductIds;
         ViewBag.CartCount = cart.Sum(x => x.Quantity);
+
         return View(cart);
     }
 
@@ -117,6 +160,7 @@ public class CartController : Controller
     public async Task<IActionResult> Count()
     {
         var cart = await GetCartAsync();
+
         return Json(new { count = cart.Sum(x => x.Quantity) });
     }
 
@@ -177,6 +221,11 @@ public class CartController : Controller
                 item.ImageUrl = product.ImageUrl;
             }
 
+            AddNotification(
+                UserId,
+                product.Id,
+                $"Товар «{product.Name}» добавлен в корзину.");
+
             await _db.SaveChangesAsync();
 
             var count = await _db.UserCartItems
@@ -225,6 +274,116 @@ public class CartController : Controller
 
     [HttpPost]
     [ValidateAntiForgeryToken]
+    public async Task<IActionResult> AddRecommendation(int id)
+    {
+        var product = await _db.Products
+            .FirstOrDefaultAsync(p => p.Id == id);
+
+        if (product == null)
+        {
+            TempData["CheckoutError"] = "Товар не найден.";
+            return RedirectToAction(nameof(Index));
+        }
+
+        if (product.StockQuantity <= 0)
+        {
+            TempData["CheckoutError"] =
+                "К сожалению, товар закончился.";
+
+            return RedirectToAction(nameof(Index));
+        }
+
+        if (IsLoggedIn)
+        {
+            var item = await _db.UserCartItems
+                .FirstOrDefaultAsync(x =>
+                    x.UserId == UserId &&
+                    x.ProductId == id);
+
+            int quantityInCart = item?.Quantity ?? 0;
+
+            if (quantityInCart >= product.StockQuantity)
+            {
+                TempData["CheckoutError"] =
+                    $"Доступно только {product.StockQuantity} шт.";
+
+                return RedirectToAction(nameof(Index));
+            }
+
+            if (item == null)
+            {
+                _db.UserCartItems.Add(new UserCartItem
+                {
+                    UserId = UserId,
+                    ProductId = product.Id,
+                    Name = product.Name,
+                    Price = product.DiscountedPrice,
+                    ImageUrl = product.ImageUrl,
+                    Quantity = 1
+                });
+            }
+            else
+            {
+                item.Quantity++;
+                item.Name = product.Name;
+                item.Price = product.DiscountedPrice;
+                item.ImageUrl = product.ImageUrl;
+            }
+
+            AddNotification(
+                UserId,
+                product.Id,
+                $"Рекомендованный товар «{product.Name}» добавлен в корзину.");
+
+            await _db.SaveChangesAsync();
+        }
+        else
+        {
+            var cart = GetSessionCart();
+
+            var item = cart.FirstOrDefault(x =>
+                x.ProductId == id);
+
+            int quantityInCart = item?.Quantity ?? 0;
+
+            if (quantityInCart >= product.StockQuantity)
+            {
+                TempData["CheckoutError"] =
+                    $"Доступно только {product.StockQuantity} шт.";
+
+                return RedirectToAction(nameof(Index));
+            }
+
+            if (item == null)
+            {
+                cart.Add(new CartItem
+                {
+                    ProductId = product.Id,
+                    Name = product.Name,
+                    Price = product.DiscountedPrice,
+                    ImageUrl = product.ImageUrl,
+                    Quantity = 1
+                });
+            }
+            else
+            {
+                item.Quantity++;
+                item.Price = product.DiscountedPrice;
+                item.Name = product.Name;
+                item.ImageUrl = product.ImageUrl;
+            }
+
+            SaveSessionCart(cart);
+        }
+
+        TempData["CheckoutSuccess"] =
+            $"Товар «{product.Name}» добавлен в корзину.";
+
+        return RedirectToAction(nameof(Index));
+    }
+
+    [HttpPost]
+    [ValidateAntiForgeryToken]
     public async Task<IActionResult> Checkout(
         [Bind("CustomerName,Phone,Address,PaymentMethod,Comment")]
         Order order)
@@ -251,7 +410,6 @@ public class CartController : Controller
             return RedirectToAction(nameof(Index));
         }
 
-        // Дополнительная проверка адреса перед оформлением заказа.
         order.Address = order.Address?.Trim() ?? "";
 
         if (!ModelState.IsValid)
@@ -262,23 +420,102 @@ public class CartController : Controller
             return RedirectToAction(nameof(Index));
         }
 
-        // Проверяем наличие и получаем актуальные цены из базы.
+        await using var transaction =
+            await _db.Database.BeginTransactionAsync();
+
+        int unavailableProductId = 0;
+        string unavailableProductName = "";
+
         foreach (var item in cart)
         {
             var product = await _db.Products
                 .FirstOrDefaultAsync(p => p.Id == item.ProductId);
 
-            if (product == null ||
-                product.StockQuantity < item.Quantity)
+            if (product == null)
             {
-                TempData["CheckoutError"] =
-                    $"Недостаточно товара «{item.Name}» на складе.";
-                return RedirectToAction(nameof(Index));
+                unavailableProductId = item.ProductId;
+                unavailableProductName = item.Name;
+                break;
+            }
+
+            int updatedRows = await _db.Products
+                .Where(p =>
+                    p.Id == item.ProductId &&
+                    p.StockQuantity >= item.Quantity)
+                .ExecuteUpdateAsync(setters => setters
+                    .SetProperty(
+                        p => p.StockQuantity,
+                        p => p.StockQuantity - item.Quantity));
+
+            if (updatedRows == 0)
+            {
+                unavailableProductId = product.Id;
+                unavailableProductName = product.Name;
+                break;
             }
 
             item.Name = product.Name;
             item.ImageUrl = product.ImageUrl;
             item.Price = product.DiscountedPrice;
+        }
+
+        if (unavailableProductId > 0)
+        {
+            await transaction.RollbackAsync();
+
+            var unavailableCartItem = await _db.UserCartItems
+                .FirstOrDefaultAsync(x =>
+                    x.UserId == user.Id &&
+                    x.ProductId == unavailableProductId);
+
+            if (unavailableCartItem != null)
+            {
+                _db.UserCartItems.Remove(unavailableCartItem);
+            }
+
+            var productStillExists = await _db.Products
+                .AnyAsync(p => p.Id == unavailableProductId);
+
+            if (productStillExists)
+            {
+                bool alreadyWaiting = await _db.ProductWaitlists
+                    .AnyAsync(w =>
+                        w.UserId == user.Id &&
+                        w.ProductId == unavailableProductId);
+
+                if (!alreadyWaiting)
+                {
+                    _db.ProductWaitlists.Add(new ProductWaitlist
+                    {
+                        UserId = user.Id,
+                        ProductId = unavailableProductId,
+                        CreatedAt = DateTime.UtcNow
+                    });
+                }
+
+                AddNotification(
+                    user.Id,
+                    unavailableProductId,
+                    $"Товар «{unavailableProductName}» закончился. " +
+                    "Он удалён из вашей корзины, а вы возвращены в лист ожидания.");
+            }
+            else
+            {
+                AddNotification(
+                    user.Id,
+                    0,
+                    $"Товар «{unavailableProductName}» больше недоступен. " +
+                    "Он удалён из вашей корзины.");
+            }
+
+            await _db.SaveChangesAsync();
+
+            TempData["CheckoutError"] =
+                $"Товар «{unavailableProductName}» уже закончился. " +
+                "Он удалён из корзины, а вы возвращены в лист ожидания. " +
+                "Остальные товары остались в корзине.";
+
+            return RedirectToAction(nameof(Index));
         }
 
         order.Id = 0;
@@ -296,15 +533,6 @@ public class CartController : Controller
             Quantity = x.Quantity
         }).ToList();
 
-        // Уменьшаем остатки в SQLite.
-        foreach (var item in cart)
-        {
-            var product = await _db.Products
-                .FirstAsync(p => p.Id == item.ProductId);
-
-            product.StockQuantity -= item.Quantity;
-        }
-
         _db.Orders.Add(order);
 
         var cartItems = await _db.UserCartItems
@@ -312,9 +540,21 @@ public class CartController : Controller
             .ToListAsync();
 
         _db.UserCartItems.RemoveRange(cartItems);
+
         SaveSessionCart(new List<CartItem>());
 
         await _db.SaveChangesAsync();
+
+        // Уведомление об успешном оформлении заказа
+        AddNotification(
+            user.Id,
+            order.Items.FirstOrDefault()?.ProductId ?? 0,
+            $"Ваш заказ №{order.Id} успешно оформлен. " +
+            $"Сумма заказа: {order.Total:N2} ₽. " +
+            "Текущий статус: Новый.");
+
+        await _db.SaveChangesAsync();
+        await transaction.CommitAsync();
 
         TempData["CheckoutSuccess"] =
             $"Заказ №{order.Id} успешно оформлен!";
@@ -326,19 +566,40 @@ public class CartController : Controller
     [ValidateAntiForgeryToken]
     public async Task<IActionResult> Remove(int id)
     {
+        string productName = "Товар";
+
         if (IsLoggedIn)
         {
-            var items = await _db.UserCartItems
-                .Where(x => x.UserId == UserId && x.ProductId == id)
-                .ToListAsync();
+            var item = await _db.UserCartItems
+                .FirstOrDefaultAsync(x =>
+                    x.UserId == UserId &&
+                    x.ProductId == id);
 
-            _db.UserCartItems.RemoveRange(items);
-            await _db.SaveChangesAsync();
+            if (item != null)
+            {
+                productName = item.Name;
+
+                _db.UserCartItems.Remove(item);
+
+                AddNotification(
+                    UserId,
+                    id,
+                    $"Товар «{productName}» удалён из корзины.");
+
+                await _db.SaveChangesAsync();
+            }
         }
         else
         {
             var cart = GetSessionCart();
-            cart.RemoveAll(x => x.ProductId == id);
+            var item = cart.FirstOrDefault(x => x.ProductId == id);
+
+            if (item != null)
+            {
+                productName = item.Name;
+                cart.Remove(item);
+            }
+
             SaveSessionCart(cart);
         }
 
@@ -355,8 +616,17 @@ public class CartController : Controller
                 .Where(x => x.UserId == UserId)
                 .ToListAsync();
 
-            _db.UserCartItems.RemoveRange(items);
-            await _db.SaveChangesAsync();
+            if (items.Count > 0)
+            {
+                _db.UserCartItems.RemoveRange(items);
+
+                AddNotification(
+                    UserId,
+                    0,
+                    "Ваша корзина полностью очищена.");
+
+                await _db.SaveChangesAsync();
+            }
         }
         else
         {
@@ -366,7 +636,6 @@ public class CartController : Controller
         return RedirectToAction(nameof(Index));
     }
 
-    // Количество переписок, ожидающих ответа
     [Authorize(Roles = "Admin,Moderator")]
     [HttpGet]
     public async Task<IActionResult> PendingCount()

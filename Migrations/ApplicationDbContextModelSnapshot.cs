@@ -546,6 +546,35 @@ namespace MiniShop.Migrations
                     b.ToTable("ProductSupportRequests");
                 });
 
+            modelBuilder.Entity("MiniShop.Models.ProductViewHistory", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<DateTime>("LastViewedAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("ProductId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("UserId")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("ViewCount")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ProductId");
+
+                    b.HasIndex("UserId", "ProductId")
+                        .IsUnique();
+
+                    b.ToTable("ProductViewHistories");
+                });
+
             modelBuilder.Entity("MiniShop.Models.ProductWaitlist", b =>
                 {
                     b.Property<int>("Id")
@@ -822,6 +851,15 @@ namespace MiniShop.Migrations
                     b.Navigation("Order");
 
                     b.Navigation("OrderItem");
+                });
+
+            modelBuilder.Entity("MiniShop.Models.ProductViewHistory", b =>
+                {
+                    b.HasOne("MiniShop.Models.Product", null)
+                        .WithMany()
+                        .HasForeignKey("ProductId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("MiniShop.Models.ReturnRequest", b =>

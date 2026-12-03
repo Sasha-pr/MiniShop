@@ -1,4 +1,3 @@
-
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
@@ -13,6 +12,14 @@ public class ChatController : Controller
 {
     private readonly ApplicationDbContext _db;
     private readonly UserManager<IdentityUser> _userManager;
+
+    private static readonly string[] RequestStatuses =
+    {
+        "Новое",
+        "В обработке",
+        "Ожидает ответа пользователя",
+        "Решено"
+    };
 
     public ChatController(
         ApplicationDbContext db,
@@ -208,6 +215,7 @@ public class ChatController : Controller
             CreatedAt = DateTime.UtcNow
         });
 
+        // Новое сообщение покупателя возвращает обращение в обработку.
         request.Status = "В обработке";
 
         await _db.SaveChangesAsync();
@@ -221,9 +229,45 @@ public class ChatController : Controller
 
     [Authorize(Roles = "Admin,Moderator")]
     [HttpGet]
-    public async Task<IActionResult> StaffRequests()
+    public async Task<IActionResult> StaffRequests(string? status)
     {
-        var requests = await _db.SupportRequests
+        var query = _db.SupportRequests
+            .AsNoTracking()
+            .AsQueryable();
+
+        // Считаем обращения по всем статусам, до применения фильтра.
+        ViewBag.TotalRequests = await query.CountAsync();
+
+        ViewBag.NewCount = await query.CountAsync(
+            r => r.Status == "Новое");
+
+        ViewBag.InProgressCount = await query.CountAsync(
+            r => r.Status == "В обработке");
+
+        ViewBag.WaitingCount = await query.CountAsync(
+            r => r.Status == "Ожидает ответа пользователя");
+
+        ViewBag.ResolvedCount = await query.CountAsync(
+            r => r.Status == "Решено");
+
+        var selectedStatus = string.IsNullOrWhiteSpace(status)
+            ? "Все"
+            : status;
+
+        ViewBag.SelectedStatus = selectedStatus;
+
+        if (selectedStatus != "Все" &&
+            RequestStatuses.Contains(selectedStatus))
+        {
+            query = query.Where(r => r.Status == selectedStatus);
+        }
+        else
+        {
+            selectedStatus = "Все";
+            ViewBag.SelectedStatus = selectedStatus;
+        }
+
+        var requests = await query
             .OrderByDescending(r => r.CreatedAt)
             .ToListAsync();
 
@@ -262,10 +306,22 @@ public class ChatController : Controller
         if (request == null)
             return NotFound();
 
-        if (string.IsNullOrWhiteSpace(text) || text.Trim().Length > 2000)
+        if (string.IsNullOrWhiteSpace(text) ||
+            text.Trim().Length < 3 ||
+            text.Trim().Length > 2000)
         {
             TempData["ChatError"] =
-                "Введите сообщение длиной до 2000 символов.";
+                "Введите сообщение длиной от 3 до 2000 символов.";
+
+            return RedirectToAction(
+                nameof(StaffRequest),
+                new { id = requestId });
+        }
+
+        if (request.Status == "Решено")
+        {
+            TempData["ChatError"] =
+                "Обращение уже решено. Сначала измените его статус.";
 
             return RedirectToAction(
                 nameof(StaffRequest),
@@ -288,9 +344,71 @@ public class ChatController : Controller
             CreatedAt = DateTime.UtcNow
         });
 
-        request.Status = "В обработке";
+        request.Status = "Ожидает ответа пользователя";
+
+        _db.UserNotifications.Add(new UserNotification
+        {
+            UserId = request.UserId,
+            ProductId = 0,
+            Message = $"Сотрудник ответил на ваше обращение №{request.Id}.",
+            IsRead = false,
+            CreatedAt = DateTime.UtcNow
+        });
 
         await _db.SaveChangesAsync();
+
+        TempData["StatusSuccess"] = "Ответ отправлен покупателю.";
+
+        return RedirectToAction(
+            nameof(StaffRequest),
+            new { id = requestId });
+    }
+
+    [Authorize(Roles = "Admin,Moderator")]
+    [HttpPost]
+    [ValidateAntiForgeryToken]
+    public async Task<IActionResult> ChangeRequestStatus(
+        int requestId,
+        string status)
+    {
+        var request = await _db.SupportRequests
+            .FirstOrDefaultAsync(r => r.Id == requestId);
+
+        if (request == null)
+            return NotFound();
+
+        if (!RequestStatuses.Contains(status))
+        {
+            TempData["ChatError"] = "Выбран неизвестный статус.";
+
+            return RedirectToAction(
+                nameof(StaffRequest),
+                new { id = requestId });
+        }
+
+        if (request.Status != status)
+        {
+            request.Status = status;
+
+            _db.UserNotifications.Add(new UserNotification
+            {
+                UserId = request.UserId,
+                ProductId = 0,
+                Message = $"Статус вашего обращения №{request.Id} изменён: {status}.",
+                IsRead = false,
+                CreatedAt = DateTime.UtcNow
+            });
+
+            await _db.SaveChangesAsync();
+
+            TempData["StatusSuccess"] =
+                $"Статус обращения изменён на «{status}».";
+        }
+        else
+        {
+            TempData["StatusSuccess"] =
+                "Статус обращения не изменился.";
+        }
 
         return RedirectToAction(
             nameof(StaffRequest),
@@ -545,4 +663,3 @@ public class ChatController : Controller
         return Json(new { count });
     }
 }
-

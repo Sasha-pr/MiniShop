@@ -27,10 +27,70 @@ public class StockController : Controller
         return View(products);
     }
 
+    // Добавляет поступившие товары в корзины ожидающих пользователей.
+    // Один пользователь получает одну единицу товара.
+    private async Task<int> ProcessWaitlist(
+        Product product,
+        int availableQuantity)
+    {
+        if (availableQuantity <= 0)
+            return 0;
+
+        var subscribers = await _db.ProductWaitlists
+            .Where(w => w.ProductId == product.Id)
+            .OrderBy(w => w.CreatedAt)
+            .ThenBy(w => w.Id)
+            .Take(availableQuantity)
+            .ToListAsync();
+
+        foreach (var subscriber in subscribers)
+        {
+            var cartItem = await _db.UserCartItems
+                .FirstOrDefaultAsync(x =>
+                    x.UserId == subscriber.UserId &&
+                    x.ProductId == product.Id);
+
+            if (cartItem == null)
+            {
+                _db.UserCartItems.Add(new UserCartItem
+                {
+                    UserId = subscriber.UserId,
+                    ProductId = product.Id,
+                    Name = product.Name,
+                    Price = product.DiscountedPrice,
+                    ImageUrl = product.ImageUrl,
+                    Quantity = 1
+                });
+            }
+            else
+            {
+                cartItem.Quantity++;
+                cartItem.Name = product.Name;
+                cartItem.Price = product.DiscountedPrice;
+                cartItem.ImageUrl = product.ImageUrl;
+            }
+
+            _db.UserNotifications.Add(new UserNotification
+            {
+                UserId = subscriber.UserId,
+                ProductId = product.Id,
+                Message =
+                    $"Товар «{product.Name}» снова появился в наличии " +
+                    "и автоматически добавлен в вашу корзину. " +
+                    "Вы можете перейти в корзину и оформить заказ.",
+                IsRead = false,
+                CreatedAt = DateTime.UtcNow
+            });
+
+            _db.ProductWaitlists.Remove(subscriber);
+        }
+
+        return subscribers.Count;
+    }
+
     [HttpPost]
     [ValidateAntiForgeryToken]
-    public async Task<IActionResult> Update(
-        int productId, int quantity)
+    public async Task<IActionResult> Update(int productId, int quantity)
     {
         if (quantity < 0 || quantity > 100000)
         {
@@ -51,48 +111,34 @@ public class StockController : Controller
 
         int oldQuantity = product.StockQuantity;
 
+        // Считаем только новое поступление.
+        int addedQuantity = Math.Max(0, quantity - oldQuantity);
+
         product.StockQuantity = quantity;
 
-        // Уведомляем только при переходе
-        // от отсутствия товара к наличию.
-        if (oldQuantity <= 0 && quantity > 0)
-        {
-            var subscribers = await _db.ProductWaitlists
-                .Where(w => w.ProductId == productId)
-                .Select(w => w.UserId)
-                .Distinct()
-                .ToListAsync();
+        int notifiedCount = 0;
 
-            foreach (var userId in subscribers)
-            {
-                _db.UserNotifications.Add(new UserNotification
-                {
-                    UserId = userId,
-                    ProductId = product.Id,
-                    Message =
-                        $"Товар «{product.Name}», который вы ожидали, " +
-                        "снова появился в наличии! " +
-                        "Вы можете перейти к товару и оформить заказ.",
-                    IsRead = false,
-                    CreatedAt = DateTime.UtcNow
-                });
-            }
+        if (addedQuantity > 0)
+        {
+            notifiedCount = await ProcessWaitlist(
+                product,
+                addedQuantity);
         }
 
         await _db.SaveChangesAsync();
-
         await transaction.CommitAsync();
 
-        if (oldQuantity <= 0 && quantity > 0)
+        if (notifiedCount > 0)
         {
             TempData["StockSuccess"] =
-                $"Товар «{product.Name}» поступил на склад. " +
-                "Подписанным покупателям созданы уведомления.";
+                $"Количество товара «{product.Name}» обновлено. " +
+                $"Товар автоматически добавлен в корзины пользователей: " +
+                $"{notifiedCount}. Уведомления отправлены.";
         }
         else
         {
             TempData["StockSuccess"] =
-                $"Количество товара «{product.Name}» обновлено.";
+                $"Товар успешно изменён. Количество на складе: {quantity}.";
         }
 
         return RedirectToAction(nameof(Index));

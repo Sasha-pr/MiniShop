@@ -1,3 +1,4 @@
+
 using System.Security.Claims;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -48,6 +49,67 @@ public class OrdersController : Controller
         return View(order);
     }
 
+    // Обрабатываем лист ожидания при поступлении товара.
+    private async Task<int> ProcessWaitlist(
+        Product product,
+        int availableQuantity)
+    {
+        if (availableQuantity <= 0)
+            return 0;
+
+        var subscribers = await _db.ProductWaitlists
+            .Where(w => w.ProductId == product.Id)
+            .OrderBy(w => w.CreatedAt)
+            .ThenBy(w => w.Id)
+            .Take(availableQuantity)
+            .ToListAsync();
+
+        foreach (var subscriber in subscribers)
+        {
+            var cartItem = await _db.UserCartItems
+                .FirstOrDefaultAsync(x =>
+                    x.UserId == subscriber.UserId &&
+                    x.ProductId == product.Id);
+
+            if (cartItem == null)
+            {
+                _db.UserCartItems.Add(new UserCartItem
+                {
+                    UserId = subscriber.UserId,
+                    ProductId = product.Id,
+                    Name = product.Name,
+                    Price = product.DiscountedPrice,
+                    ImageUrl = product.ImageUrl,
+                    Quantity = 1
+                });
+            }
+            else
+            {
+                cartItem.Quantity++;
+                cartItem.Name = product.Name;
+                cartItem.Price = product.DiscountedPrice;
+                cartItem.ImageUrl = product.ImageUrl;
+            }
+
+            _db.UserNotifications.Add(new UserNotification
+            {
+                UserId = subscriber.UserId,
+                ProductId = product.Id,
+                Message =
+                    $"Товар «{product.Name}» снова появился в наличии " +
+                    "и автоматически добавлен в вашу корзину. " +
+                    "Вы можете перейти в корзину и оформить заказ.",
+                IsRead = false,
+                CreatedAt = DateTime.UtcNow
+            });
+
+            _db.ProductWaitlists.Remove(subscriber);
+        }
+
+        return subscribers.Count;
+    }
+
+    // Возвращаем товары на склад и обрабатываем лист ожидания.
     private async Task RestoreStock(int orderId)
     {
         var items = await _db.OrderItems
@@ -62,6 +124,8 @@ public class OrdersController : Controller
             if (product != null)
             {
                 product.StockQuantity += item.Quantity;
+
+                await ProcessWaitlist(product, item.Quantity);
             }
         }
     }
@@ -81,7 +145,9 @@ public class OrdersController : Controller
 
         if (!allowedStatuses.Contains(status))
         {
-            TempData["OrderError"] = "Недопустимый статус заказа.";
+            TempData["OrderError"] =
+                "Недопустимый статус заказа.";
+
             return RedirectToAction(nameof(Details), new { id });
         }
 
@@ -119,23 +185,23 @@ public class OrdersController : Controller
 
             _db.OrderStatusHistories.Add(history);
 
-            // Создаём уведомление для покупателя
             if (!string.IsNullOrEmpty(order.UserId))
             {
-                var notification = new UserNotification
+                _db.UserNotifications.Add(new UserNotification
                 {
                     UserId = order.UserId,
                     ProductId = order.Items.FirstOrDefault()?.ProductId ?? 0,
-                    Message = $"Статус вашего заказа №{order.Id} изменён: {oldStatus} → {status}.",
+                    Message =
+                        $"Статус вашего заказа №{order.Id} изменён: " +
+                        $"{oldStatus} → {status}.",
                     IsRead = false,
                     CreatedAt = DateTime.UtcNow
-                };
-
-                _db.UserNotifications.Add(notification);
+                });
             }
         }
 
-        if (status == "Отменён" && order.Status != "Отменён")
+        // При отмене возвращаем товары на склад.
+        if (status == "Отменён" && oldStatus != "Отменён")
         {
             await RestoreStock(id);
         }
@@ -150,7 +216,8 @@ public class OrdersController : Controller
         await _db.SaveChangesAsync();
         await transaction.CommitAsync();
 
-        TempData["OrderSuccess"] = "Статус заказа обновлён.";
+        TempData["OrderSuccess"] =
+            "Статус заказа обновлён.";
 
         return RedirectToAction(nameof(Details), new { id });
     }

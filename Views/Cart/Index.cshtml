@@ -1,8 +1,18 @@
+
+@using MiniShop.Models
 @model List<CartItem>
 
 @{
     ViewData["Title"] = "Корзина";
     var total = Model.Sum(x => x.Total);
+
+    var recommendations =
+        ViewBag.Recommendations as List<Product>
+        ?? new List<Product>();
+
+    var cartProductIds =
+        ViewBag.CartProductIds as List<int>
+        ?? new List<int>();
 }
 
 <style>
@@ -55,7 +65,8 @@
     .cart-items-card,
     .cart-summary,
     .checkout-card,
-    .cart-empty {
+    .cart-empty,
+    .cart-recommendations {
         background: #FFFFFF;
         border: 1px solid #E5EAE5;
         border-radius: 18px;
@@ -67,74 +78,54 @@
     }
 
     .cart-product {
-    display: grid;
-    grid-template-columns: 80px minmax(0, 1fr) auto auto;
-    align-items: center;
-    gap: 16px;
-    padding: 22px 0;
-    border-bottom: 1px solid #E5EAE5;
-}
+        display: grid;
+        grid-template-columns: 80px minmax(0, 1fr) auto auto;
+        align-items: center;
+        gap: 16px;
+        padding: 22px 0;
+        border-bottom: 1px solid #E5EAE5;
+    }
 
-.cart-product:last-child {
-    border-bottom: none;
-}
+    .cart-product img {
+        display: block;
+        width: 80px;
+        height: 80px;
+        object-fit: cover;
+        border-radius: 12px;
+        background: #F5F6F2;
+    }
 
-.cart-product img {
-    display: block;
-    width: 80px;
-    height: 80px;
-    min-width: 0;
-    object-fit: cover;
-    border-radius: 12px;
-    background: #F5F6F2;
-}
+    .cart-product-info {
+        min-width: 0;
+    }
 
-.cart-product-info {
-    min-width: 0;
-}
+    .cart-product-info h3 {
+        margin: 0 0 8px;
+        color: #263C35;
+        font-size: 15px;
+        font-weight: 700;
+        line-height: 1.4;
+        overflow-wrap: anywhere;
+    }
 
-.cart-product-info h3 {
-    margin: 0 0 8px;
-    color: #263C35;
-    font-size: 15px;
-    font-weight: 700;
-    line-height: 1.4;
-    overflow-wrap: anywhere;
-}
+    .cart-product-info p {
+        margin: 0;
+        color: #78827B;
+        font-size: 12px;
+        line-height: 1.5;
+    }
 
-.cart-product-info p {
-    margin: 0;
-    color: #78827B;
-    font-size: 12px;
-    line-height: 1.5;
-}
+    .cart-product-price {
+        color: #263C35;
+        font-size: 16px;
+        font-weight: 750;
+        white-space: nowrap;
+        font-variant-numeric: tabular-nums;
+    }
 
-.cart-product-price {
-    color: #263C35;
-    font-size: 16px;
-    font-weight: 750;
-    white-space: nowrap;
-    font-variant-numeric: tabular-nums;
-}
-
-.cart-product form {
-    margin: 0;
-}
-
-.cart-remove {
-    padding: 8px 5px;
-    border: 0;
-    background: transparent;
-    color: #A16A64;
-    font-family: inherit;
-    font-size: 12px;
-    white-space: nowrap;
-    cursor: pointer;
-}
-
-.cart-remove:hover {
-    color: #A12C2C;
-}
+    .cart-product form {
+        margin: 0;
+    }
 
     .cart-remove {
         padding: 9px;
@@ -144,12 +135,14 @@
         font: inherit;
         font-size: 13px;
         cursor: pointer;
-        transition: color .2s;
+        white-space: nowrap;
     }
 
     .cart-remove:hover {
         color: #A12C2C;
     }
+
+    /* Итоговая сумма */
 
     .cart-summary {
         position: sticky;
@@ -209,6 +202,162 @@
     .cart-clear button {
         width: 100%;
     }
+
+    
+/* Бесконечная карусель рекомендаций */
+
+.cart-recommendations {
+    margin-top: 28px;
+    padding: 22px;
+    overflow: hidden;
+    background: #FFFFFF;
+    border: 1px solid #E5EAE5;
+    border-radius: 18px;
+    box-shadow: 0 8px 28px rgba(38, 60, 53, .045);
+}
+
+.recommendations-header {
+    margin-bottom: 17px;
+}
+
+.recommendations-heading h2 {
+    margin: 0 0 5px;
+    color: #263C35;
+    font-size: 19px;
+}
+
+.recommendations-heading p {
+    margin: 0;
+    color: #89938B;
+    font-size: 12px;
+}
+
+.recommendations-window {
+    width: 100%;
+    overflow: hidden;
+}
+
+.recommendations-track {
+    display: flex;
+    width: max-content;
+    gap: 13px;
+    animation: recommendationsScroll 55s linear infinite;
+    will-change: transform;
+}
+
+.recommendations-group {
+    display: flex;
+    flex-shrink: 0;
+    gap: 13px;
+}
+
+.recommendation-card {
+    flex: 0 0 170px;
+    width: 170px;
+    min-width: 0;
+    padding: 9px;
+    border: 1px solid #E9EDE8;
+    border-radius: 11px;
+    background: #FAFBF9;
+}
+
+.recommendation-card img {
+    display: block;
+    width: 100%;
+    height: 105px;
+    margin-bottom: 9px;
+    border-radius: 8px;
+    object-fit: cover;
+    background: #F0F2ED;
+}
+
+.recommendation-name {
+    min-height: 34px;
+    margin: 0 0 7px;
+    color: #445449;
+    font-size: 12px;
+    font-weight: 600;
+    line-height: 1.4;
+    overflow-wrap: anywhere;
+}
+
+.recommendation-price {
+    display: block;
+    margin-bottom: 9px;
+    color: #263C35;
+    font-size: 13px;
+    font-weight: 750;
+}
+
+.recommendation-card form {
+    margin: 0;
+}
+
+.recommendation-add {
+    width: 100%;
+    padding: 8px 5px;
+    border: 0;
+    border-radius: 7px;
+    background: #263C35;
+    color: white;
+    font-family: inherit;
+    font-size: 11px;
+    cursor: pointer;
+    transition: background .2s;
+}
+
+.recommendation-add:hover {
+    background: #40594D;
+}
+
+.recommendation-in-cart {
+    display: block;
+    width: 100%;
+    padding: 8px 4px;
+    border: 1px solid #DCE5DD;
+    border-radius: 7px;
+    background: #EDF2ED;
+    color: #728075;
+    font-size: 11px;
+    text-align: center;
+}
+
+@@keyframes recommendationsScroll {
+    from {
+        transform: translateX(0);
+    }
+
+    to {
+        transform: translateX(-50%);
+    }
+}
+
+@@media (max-width: 600px) {
+    .cart-recommendations {
+        padding: 16px 12px;
+    }
+
+    .recommendations-heading h2 {
+        font-size: 16px;
+    }
+
+    .recommendation-card {
+        flex-basis: 145px;
+        width: 145px;
+    }
+
+    .recommendation-card img {
+        height: 90px;
+    }
+
+    .recommendations-track,
+    .recommendations-group {
+        gap: 10px;
+    }
+}
+
+
+    /* Оформление заказа */
 
     .checkout-card {
         margin-top: 28px;
@@ -425,36 +574,52 @@
         }
 
         .cart-product {
-    grid-template-columns: 65px minmax(0, 1fr);
-    gap: 12px;
-}
+            grid-template-columns: 65px minmax(0, 1fr);
+            gap: 12px;
+        }
 
-.cart-product img {
-    width: 65px;
-    height: 65px;
-}
+        .cart-product img {
+            width: 65px;
+            height: 65px;
+        }
 
-.cart-product-info {
-    min-width: 0;
-}
+        .cart-product-price {
+            grid-column: 2;
+            margin: 0;
+            font-size: 15px;
+        }
 
-.cart-product-price {
-    grid-column: 2;
-    margin: 0;
-    font-size: 15px;
-}
+        .cart-product form {
+            grid-column: 2;
+            justify-self: start;
+        }
 
-.cart-product form {
-    grid-column: 2;
-    justify-self: start;
-}
-
-.cart-remove {
-    padding: 5px 0;
-}
+        .cart-remove {
+            padding: 5px 0;
+        }
 
         .cart-summary {
             padding: 21px;
+        }
+
+        .cart-recommendations {
+            padding: 16px 12px;
+        }
+
+        .recommendations-heading h2 {
+            font-size: 16px;
+        }
+
+        .recommendations-heading p {
+            font-size: 11px;
+        }
+
+        .recommendation-card {
+            flex-basis: calc((100% - 13px) / 2);
+        }
+
+        .recommendation-card img {
+            height: 90px;
         }
 
         .checkout-card {
@@ -604,6 +769,85 @@
             </aside>
 
         </div>
+
+        @* Единая карусель рекомендаций внизу корзины *@
+
+        
+@if (recommendations.Count > 0)
+{
+    <section class="cart-recommendations">
+
+        <div class="recommendations-header">
+            <div class="recommendations-heading">
+                <h2>Вам также может понравиться</h2>
+                <p>Подобрали товары на основе вашей корзины</p>
+            </div>
+        </div>
+
+        <div class="recommendations-window">
+
+            <div class="recommendations-track">
+
+                @for (int copy = 0; copy < 2; copy++)
+                {
+                    <div class="recommendations-group">
+
+                        @foreach (var product in recommendations)
+                        {
+                            bool alreadyInCart =
+                                cartProductIds.Contains(product.Id);
+
+                            <article class="recommendation-card">
+
+                                <img src="@product.ImageUrl"
+                                     alt="@product.Name" />
+
+                                <p class="recommendation-name">
+                                    @product.Name
+                                </p>
+
+                                <strong class="recommendation-price">
+                                    @product.DiscountedPrice.ToString("N0") ₽
+                                </strong>
+
+                                @if (alreadyInCart)
+                                {
+                                    <span class="recommendation-in-cart">
+                                        Уже в корзине
+                                    </span>
+                                }
+                                else
+                                {
+                                    <form asp-controller="Cart"
+                                          asp-action="AddRecommendation"
+                                          method="post">
+
+                                        @Html.AntiForgeryToken()
+
+                                        <input type="hidden"
+                                               name="id"
+                                               value="@product.Id" />
+
+                                        <button type="submit"
+                                                class="recommendation-add">
+                                            Добавить
+                                        </button>
+
+                                    </form>
+                                }
+
+                            </article>
+                        }
+
+                    </div>
+                }
+
+            </div>
+        </div>
+
+    </section>
+}
+
 
         @if (User.Identity?.IsAuthenticated == true)
         {
@@ -758,3 +1002,42 @@
     }
 
 </div>
+
+<script>
+    document.addEventListener("DOMContentLoaded", function () {
+        const track = document.getElementById("recommendationsTrack");
+        const prev = document.getElementById("recommendationsPrev");
+        const next = document.getElementById("recommendationsNext");
+
+        if (!track || !prev || !next) {
+            return;
+        }
+
+        function getScrollDistance() {
+            const card = track.querySelector(".recommendation-card");
+
+            if (!card) {
+                return 250;
+            }
+
+            const styles = window.getComputedStyle(track);
+            const gap = parseFloat(styles.columnGap) || 0;
+
+            return card.getBoundingClientRect().width + gap;
+        }
+
+        prev.addEventListener("click", function () {
+            track.scrollBy({
+                left: -getScrollDistance(),
+                behavior: "smooth"
+            });
+        });
+
+        next.addEventListener("click", function () {
+            track.scrollBy({
+                left: getScrollDistance(),
+                behavior: "smooth"
+            });
+        });
+    });
+</script>

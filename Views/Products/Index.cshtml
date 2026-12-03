@@ -1,22 +1,35 @@
+
 @using MiniShop.Models
 @model IEnumerable<Product>
 
 @{
     ViewData["Title"] = "Каталог";
 
-    var categories = ViewBag.Categories as List<string>
-                     ?? new List<string>();
+    var categories = ViewBag.Categories as List<string> ?? new List<string>();
+    var selectedCategory = ViewBag.SelectedCategory as string ?? "";
+    var search = ViewBag.Search as string ?? "";
+    var availability = ViewBag.Availability as string ?? "";
+    var sort = ViewBag.Sort as string ?? "";
 
-    var selectedCategory = ViewBag.SelectedCategory as string;
+    decimal? minPrice = ViewBag.MinPrice as decimal?;
+    decimal? maxPrice = ViewBag.MaxPrice as decimal?;
 
     var averageRatings = ViewBag.AverageRatings as Dictionary<int, double>
                          ?? new Dictionary<int, double>();
-
     var reviewCounts = ViewBag.ReviewCounts as Dictionary<int, int>
                        ?? new Dictionary<int, int>();
-
     var likeCounts = ViewBag.LikeCounts as Dictionary<int, int>
                      ?? new Dictionary<int, int>();
+
+    var products = Model.ToList();
+
+    bool filtersActive =
+        !string.IsNullOrWhiteSpace(search) ||
+        !string.IsNullOrWhiteSpace(selectedCategory) ||
+        !string.IsNullOrWhiteSpace(availability) ||
+        !string.IsNullOrWhiteSpace(sort) ||
+        minPrice.HasValue ||
+        maxPrice.HasValue;
 }
 
 <style>
@@ -151,20 +164,72 @@
         font-size: 13px;
     }
 
+    /* Кнопка открытия фильтров */
+
+    .shop-filter-toggle {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 9px;
+        min-height: 43px;
+        padding: 0 18px;
+        margin-bottom: 18px;
+        border: 1px solid #DCE5DD;
+        border-radius: 10px;
+        background: #fff;
+        color: #263C35;
+        font-size: 13px;
+        font-weight: 650;
+        cursor: pointer;
+        transition: .2s ease;
+    }
+
+    .shop-filter-toggle:hover {
+        background: #F0F5F1;
+        border-color: #AFC7B7;
+    }
+
+    .shop-filter-toggle .filter-arrow {
+        display: inline-block;
+        transition: transform .2s ease;
+    }
+
+    .shop-filter-toggle[aria-expanded="true"] .filter-arrow {
+        transform: rotate(180deg);
+    }
+
+    .shop-filter-badge {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        min-width: 19px;
+        height: 19px;
+        padding: 0 5px;
+        border-radius: 20px;
+        background: #263C35;
+        color: #fff;
+        font-size: 10px;
+    }
+
+    /* Форма фильтров */
+
     .shop-filter {
-        display: flex;
-        align-items: flex-end;
-        gap: 13px;
-        padding: 19px;
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 16px;
+        padding: 20px;
         margin-bottom: 30px;
         border: 1px solid #E5EAE5;
         border-radius: 15px;
         background: #fff;
     }
 
+    .shop-filter[hidden] {
+        display: none !important;
+    }
+
     .shop-filter-field {
-        flex: 1;
-        min-width: 180px;
+        min-width: 0;
     }
 
     .shop-filter-field label {
@@ -175,6 +240,7 @@
         font-weight: 650;
     }
 
+    .shop-filter-field input,
     .shop-filter-field select {
         width: 100%;
         min-height: 43px;
@@ -186,6 +252,14 @@
         font-size: 13px;
     }
 
+    .shop-filter-actions {
+        display: flex;
+        align-items: flex-end;
+        flex-wrap: wrap;
+        gap: 10px;
+        grid-column: 1 / -1;
+    }
+
     .shop-message {
         padding: 13px 16px;
         margin-bottom: 20px;
@@ -195,6 +269,8 @@
         color: #365449;
         font-size: 13px;
     }
+
+    /* Карточки товаров */
 
     .shop-product-grid {
         display: grid;
@@ -220,13 +296,17 @@
 
     .shop-product-image {
         position: relative;
-        display: block;
+        display: flex;
+        align-items: center;
+        justify-content: center;
         height: 220px;
+        padding: 12px;
         overflow: hidden;
-        background: #F5F6F2;
+        background: #F7F8F5;
     }
 
     .shop-product-image img {
+        display: block;
         width: 100%;
         height: 100%;
         object-fit: cover;
@@ -234,7 +314,7 @@
     }
 
     .shop-product-card:hover .shop-product-image img {
-        transform: scale(1.035);
+        transform: scale(1.04);
     }
 
     .shop-discount {
@@ -389,8 +469,29 @@
         font-size: 13px;
     }
 
+    /* Кнопки рядом с заголовком */
+
+    .shop-heading-actions {
+        display: flex;
+        align-items: center;
+        justify-content: flex-end;
+        flex-wrap: wrap;
+        gap: 10px;
+    }
+
+    .shop-heading-actions .shop-button,
+    .shop-heading-actions .shop-filter-toggle {
+        margin: 0;
+        min-height: 43px;
+        white-space: nowrap;
+    }
+
     @@media (max-width: 900px) {
         .shop-product-grid {
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+        }
+
+        .shop-filter {
             grid-template-columns: repeat(2, minmax(0, 1fr));
         }
 
@@ -425,13 +526,22 @@
             flex-direction: column;
         }
 
-        .shop-filter {
-            align-items: stretch;
-            flex-direction: column;
+        .shop-heading-actions {
+            width: 100%;
+            justify-content: flex-start;
         }
 
-        .shop-filter-field {
-            min-width: 0;
+        .shop-filter {
+            grid-template-columns: 1fr;
+        }
+
+        .shop-filter-actions {
+            flex-direction: column;
+            align-items: stretch;
+        }
+
+        .shop-filter-actions .shop-button {
+            width: 100%;
         }
 
         .shop-product-grid {
@@ -440,7 +550,7 @@
         }
 
         .shop-product-image {
-            height: 230px;
+            height: 220px;
         }
     }
 </style>
@@ -466,17 +576,37 @@
         <div>
             <p class="shop-eyebrow">НАШ АССОРТИМЕНТ</p>
             <h2>Каталог товаров</h2>
-            <span class="shop-muted">Найдено товаров: @Model.Count()</span>
+            <span class="shop-muted">Найдено товаров: @products.Count</span>
         </div>
 
-        @if (User.Identity?.IsAuthenticated == true)
-        {
-            <a class="shop-button shop-button-light"
-               asp-controller="Bookmarks"
-               asp-action="Index">
-                ♡ Мои закладки
-            </a>
-        }
+        <div class="shop-heading-actions">
+
+            <button type="button"
+                    class="shop-filter-toggle"
+                    id="filterToggle"
+                    aria-expanded="@(filtersActive ? "true" : "false")"
+                    aria-controls="productFilters">
+                <span>☷</span>
+                <span>Фильтры</span>
+
+                @if (filtersActive)
+                {
+                    <span class="shop-filter-badge">Активны</span>
+                }
+
+                <span class="filter-arrow">⌄</span>
+            </button>
+
+            @if (User.Identity?.IsAuthenticated == true)
+            {
+                <a class="shop-button shop-button-light"
+                   asp-controller="Bookmarks"
+                   asp-action="Index">
+                    ♡ Мои закладки
+                </a>
+            }
+
+        </div>
     </div>
 
     @if (TempData["BookmarkMessage"] != null)
@@ -489,17 +619,23 @@
     <form asp-controller="Products"
           asp-action="Index"
           method="get"
-          class="shop-filter">
+          class="shop-filter"
+          id="productFilters"
+          hidden="@(!filtersActive)">
 
         <div class="shop-filter-field">
-            <label for="category">Категория товаров</label>
+            <label for="search">Поиск товара</label>
+            <input id="search"
+                   name="search"
+                   type="text"
+                   value="@search"
+                   placeholder="Например, наушники..." />
+        </div>
 
+        <div class="shop-filter-field">
+            <label for="category">Категория</label>
             <select id="category" name="category">
-                <option value=""
-                        selected="@(string.IsNullOrEmpty(selectedCategory))">
-                    Все товары
-                </option>
-
+                <option value="">Все категории</option>
                 @foreach (var category in categories)
                 {
                     <option value="@category"
@@ -510,38 +646,97 @@
             </select>
         </div>
 
-        <button class="shop-button shop-button-primary" type="submit">
-            Применить
-        </button>
+        <div class="shop-filter-field">
+            <label for="availability">Наличие</label>
+            <select id="availability" name="availability">
+                <option value="">Любое наличие</option>
+                <option value="available" selected="@(availability == "available")">
+                    В наличии
+                </option>
+                <option value="out" selected="@(availability == "out")">
+                    Нет в наличии
+                </option>
+            </select>
+        </div>
 
-        @if (!string.IsNullOrEmpty(selectedCategory))
-        {
+        <div class="shop-filter-field">
+            <label for="minPrice">Цена от, ₽</label>
+            <input id="minPrice"
+                   name="minPrice"
+                   type="number"
+                   min="0"
+                   step="1"
+                   value="@minPrice"
+                   placeholder="Минимальная цена" />
+        </div>
+
+        <div class="shop-filter-field">
+            <label for="maxPrice">Цена до, ₽</label>
+            <input id="maxPrice"
+                   name="maxPrice"
+                   type="number"
+                   min="0"
+                   step="1"
+                   value="@maxPrice"
+                   placeholder="Максимальная цена" />
+        </div>
+
+        <div class="shop-filter-field">
+            <label for="sort">Сортировка</label>
+            <select id="sort" name="sort">
+                <option value="">По умолчанию</option>
+                <option value="priceAsc" selected="@(sort == "priceAsc")">
+                    Сначала дешевле
+                </option>
+                <option value="priceDesc" selected="@(sort == "priceDesc")">
+                    Сначала дороже
+                </option>
+                <option value="nameAsc" selected="@(sort == "nameAsc")">
+                    По названию: А–Я
+                </option>
+                <option value="nameDesc" selected="@(sort == "nameDesc")">
+                    По названию: Я–А
+                </option>
+                <option value="rating" selected="@(sort == "rating")">
+                    По рейтингу
+                </option>
+                <option value="popular" selected="@(sort == "popular")">
+                    По количеству лайков
+                </option>
+            </select>
+        </div>
+
+        <div class="shop-filter-actions">
+            <button class="shop-button shop-button-primary" type="submit">
+                Применить фильтры
+            </button>
+
             <a class="shop-button shop-button-light"
                asp-controller="Products"
                asp-action="Index">
                 Сбросить
             </a>
-        }
+        </div>
     </form>
 
-    @if (!Model.Any())
+    @if (!products.Any())
     {
         <div class="shop-empty">
             <div class="shop-empty-icon">⌕</div>
             <h3>Товары не найдены</h3>
-            <p>В этой категории пока нет товаров.</p>
+            <p>Попробуйте изменить параметры поиска или сбросить фильтры.</p>
 
             <a class="shop-button shop-button-primary"
                asp-controller="Products"
                asp-action="Index">
-                Вернуться ко всем товарам
+                Показать все товары
             </a>
         </div>
     }
     else
     {
         <div class="shop-product-grid">
-            @foreach (var product in Model)
+            @foreach (var product in products)
             {
                 var averageRating = averageRatings.ContainsKey(product.Id)
                     ? averageRatings[product.Id]
@@ -562,7 +757,9 @@
                        asp-action="Details"
                        asp-route-id="@product.Id">
 
-                        <img src="@product.ImageUrl" alt="@product.Name" />
+                        <img src="@product.ImageUrl"
+                             alt="@product.Name"
+                             loading="lazy" />
 
                         @if (product.HasLowStock && product.StockQuantity > 0)
                         {
@@ -690,3 +887,19 @@
         </div>
     }
 </div>
+
+<script>
+    document.addEventListener("DOMContentLoaded", function () {
+        const toggle = document.getElementById("filterToggle");
+        const filters = document.getElementById("productFilters");
+
+        if (!toggle || !filters) return;
+
+        toggle.addEventListener("click", function () {
+            const isExpanded = toggle.getAttribute("aria-expanded") === "true";
+
+            toggle.setAttribute("aria-expanded", String(!isExpanded));
+            filters.hidden = isExpanded;
+        });
+    });
+</script>

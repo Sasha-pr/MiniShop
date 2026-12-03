@@ -3,6 +3,14 @@
 @{
     ViewData["Title"] = "Переписка с покупателем";
     var supportRequest = ViewBag.SupportRequest as MiniShop.Models.SupportRequest;
+
+    var statuses = new[]
+    {
+        "Новое",
+        "В обработке",
+        "Ожидает ответа пользователя",
+        "Решено"
+    };
 }
 
 @if (supportRequest == null)
@@ -46,6 +54,56 @@ else
             <span class="section-label">ПЕРВОНАЧАЛЬНЫЙ ВОПРОС</span>
             <p>@supportRequest.Question</p>
         </section>
+
+        <section class="status-card">
+            <div>
+                <h2>Управление обращением</h2>
+                <p class="muted">
+                    Вы можете изменить статус обращения вручную.
+                </p>
+            </div>
+
+            <form asp-controller="Chat"
+                  asp-action="ChangeRequestStatus"
+                  method="post"
+                  class="status-form">
+
+                @Html.AntiForgeryToken()
+
+                <input type="hidden"
+                       name="requestId"
+                       value="@supportRequest.Id" />
+
+                <label for="status">Новый статус</label>
+
+                <div class="status-controls">
+                    <select id="status" name="status">
+                        @foreach (var status in statuses)
+                        {
+                            if (status == supportRequest.Status)
+                            {
+                                <option value="@status" selected>@status</option>
+                            }
+                            else
+                            {
+                                <option value="@status">@status</option>
+                            }
+                        }
+                    </select>
+
+                    <button type="submit" class="button button-dark">
+                        Сохранить статус
+                    </button>
+                </div>
+            </form>
+        </section>
+
+        @if (TempData["StatusSuccess"] != null)
+        {
+            <div class="chat-success">
+                @TempData["StatusSuccess"]
+            </div>
+        }
 
         <section class="conversation-card">
             <div class="conversation-heading">
@@ -92,35 +150,44 @@ else
                 </div>
             }
 
-            <form asp-controller="Chat"
-                  asp-action="ReplyRequest"
-                  method="post"
-                  class="reply-form">
-
-                @Html.AntiForgeryToken()
-
-                <input type="hidden"
-                       name="requestId"
-                       value="@supportRequest.Id" />
-
-                <label for="text">Ваш ответ покупателю</label>
-
-                <textarea id="text"
-                          name="text"
-                          rows="4"
-                          minlength="3"
-                          maxlength="2000"
-                          required
-                          placeholder="Напишите ответ покупателю..."></textarea>
-
-                <div class="reply-footer">
-                    <span class="muted">От 3 до 2000 символов</span>
-
-                    <button type="submit" class="button button-dark">
-                        Отправить ответ →
-                    </button>
+            @if (supportRequest.Status == "Решено")
+            {
+                <div class="resolved-message">
+                    Обращение решено. Чтобы продолжить переписку, сначала измените его статус.
                 </div>
-            </form>
+            }
+            else
+            {
+                <form asp-controller="Chat"
+                      asp-action="ReplyRequest"
+                      method="post"
+                      class="reply-form">
+
+                    @Html.AntiForgeryToken()
+
+                    <input type="hidden"
+                           name="requestId"
+                           value="@supportRequest.Id" />
+
+                    <label for="text">Ваш ответ покупателю</label>
+
+                    <textarea id="text"
+                              name="text"
+                              rows="4"
+                              minlength="3"
+                              maxlength="2000"
+                              required
+                              placeholder="Напишите ответ покупателю..."></textarea>
+
+                    <div class="reply-footer">
+                        <span class="muted">От 3 до 2000 символов</span>
+
+                        <button type="submit" class="button button-dark">
+                            Отправить ответ →
+                        </button>
+                    </div>
+                </form>
+            }
         </section>
     </div>
 
@@ -278,6 +345,7 @@ else
     }
 
     .question-card,
+    .status-card,
     .conversation-card,
     .staff-chat-empty {
         background: #FFFFFF;
@@ -302,6 +370,42 @@ else
         margin: 0;
         white-space: pre-wrap;
         overflow-wrap: anywhere;
+    }
+
+    .status-card h2 {
+        color: #263C35;
+        font-size: 19px;
+        margin: 0 0 6px;
+    }
+
+    .status-card > div > p {
+        margin: 0 0 18px;
+    }
+
+    .status-form label {
+        display: block;
+        color: #263C35;
+        font-weight: 600;
+        font-size: 13px;
+        margin-bottom: 8px;
+    }
+
+    .status-controls {
+        display: flex;
+        gap: 12px;
+        align-items: center;
+        flex-wrap: wrap;
+    }
+
+    .status-controls select {
+        flex: 1;
+        min-width: 220px;
+        padding: 12px;
+        border: 1px solid #DDE4DD;
+        border-radius: 10px;
+        background: #FFFFFF;
+        color: #26332D;
+        font: inherit;
     }
 
     .conversation-heading {
@@ -445,6 +549,23 @@ else
         margin-top: 14px;
     }
 
+    .chat-success {
+        color: #263C35;
+        background: #DCE8DF;
+        border-radius: 10px;
+        padding: 12px 15px;
+        margin-bottom: 18px;
+    }
+
+    .resolved-message {
+        margin-top: 20px;
+        padding: 14px;
+        background: #EEF0ED;
+        color: #626B64;
+        border-radius: 10px;
+        line-height: 1.5;
+    }
+
     .staff-chat-empty {
         text-align: center;
     }
@@ -455,6 +576,7 @@ else
 
     @@media (max-width: 600px) {
         .question-card,
+        .status-card,
         .conversation-card {
             padding: 16px;
         }
@@ -468,10 +590,21 @@ else
             flex-direction: column;
         }
 
-        .reply-footer .button {
+        .reply-footer .button,
+        .status-controls .button {
             width: 100%;
             text-align: center;
         }
+
+        .status-controls {
+            flex-direction: column;
+            align-items: stretch;
+        }
+
+        .status-controls select {
+            min-width: 0;
+            width: 100%;
+            box-sizing: border-box;
+        }
     }
 </style>
- 

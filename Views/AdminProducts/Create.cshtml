@@ -1,4 +1,3 @@
-
 @model MiniShop.Models.Product
 
 @{
@@ -203,6 +202,57 @@
         font-weight: 600;
     }
 
+    .color-image-list {
+        display: grid;
+        gap: 14px;
+    }
+
+    .color-image-item {
+        padding: 18px;
+        background: #FAFBF9;
+        border: 1px solid #E3E9E2;
+        border-radius: 12px;
+    }
+
+    .color-image-item h3 {
+        margin: 0 0 14px;
+        color: #35483E;
+        font-size: 14px;
+        font-weight: 700;
+    }
+
+    .color-image-item .editor-field {
+        margin-bottom: 0;
+    }
+
+    .color-image-preview {
+        display: none;
+        margin-top: 12px;
+        padding: 12px;
+        background: #fff;
+        border: 1px solid #E8ECE7;
+        border-radius: 10px;
+    }
+
+    .color-image-preview img {
+        display: block;
+        width: 150px;
+        height: 130px;
+        margin: 0 auto;
+        object-fit: contain;
+        border-radius: 8px;
+    }
+
+    .color-image-empty {
+        padding: 17px;
+        color: #89968D;
+        background: #FAFBF9;
+        border: 1px dashed #D6DED5;
+        border-radius: 12px;
+        font-size: 12px;
+        line-height: 1.6;
+    }
+
     .editor-actions {
         display: flex;
         justify-content: flex-end;
@@ -383,6 +433,42 @@
             </section>
 
             <section class="editor-section">
+                <h2 class="editor-section-title">Доступные цвета</h2>
+                <p class="editor-section-subtitle">
+                    Укажите расцветки, которые покупатель сможет выбрать
+                </p>
+
+                <div class="editor-field">
+                    <label asp-for="Colors">Цвета товара</label>
+                    <textarea asp-for="Colors"
+                              id="colorsInput"
+                              class="form-control"
+                              rows="5"
+                              maxlength="2000"
+                              placeholder="Чёрный&#10;Белый&#10;Синий&#10;Бежевый"></textarea>
+
+                    <span asp-validation-for="Colors" class="editor-validation"></span>
+
+                    <span class="editor-hint">
+                        Каждый цвет указывайте с новой строки. Если у товара нет вариантов цвета, оставьте поле пустым.
+                    </span>
+                </div>
+            </section>
+
+            <section class="editor-section">
+                <h2 class="editor-section-title">Фотографии для каждого цвета</h2>
+                <p class="editor-section-subtitle">
+                    Укажите отдельную фотографию для каждой расцветки. Если оставить поле пустым, будет использоваться основное изображение товара.
+                </p>
+
+                <input asp-for="ColorImages"
+                       type="hidden"
+                       id="colorImagesInput" />
+
+                <div id="colorImagesContainer" class="color-image-list"></div>
+            </section>
+
+            <section class="editor-section">
                 <h2 class="editor-section-title">Изображение товара</h2>
                 <p class="editor-section-subtitle">
                     Добавьте ссылку на фотографию, которая будет отображаться в каталоге
@@ -429,6 +515,7 @@
     <partial name="_ValidationScriptsPartial" />
 
     <script>
+        // Основное изображение товара
         const imageInput = document.getElementById("imageUrl");
         const imagePreview = document.getElementById("imagePreview");
         const previewContainer = document.getElementById("imagePreviewContainer");
@@ -455,5 +542,155 @@
 
         imageInput.addEventListener("input", updateImagePreview);
         updateImagePreview();
+
+
+        // Изображения отдельных цветов
+        const colorsInput = document.getElementById("colorsInput");
+        const colorImagesInput = document.getElementById("colorImagesInput");
+        const colorImagesContainer = document.getElementById("colorImagesContainer");
+
+        let colorImages = {};
+
+        // Загружаем уже сохранённые значения, если они есть
+        try {
+            colorImages = JSON.parse(colorImagesInput.value || "{}");
+
+            if (typeof colorImages !== "object" || colorImages === null || Array.isArray(colorImages)) {
+                colorImages = {};
+            }
+        }
+        catch {
+            colorImages = {};
+        }
+
+        function getSavedImage(color) {
+            const key = Object.keys(colorImages).find(
+                item => item.toLowerCase() === color.toLowerCase()
+            );
+
+            return key ? colorImages[key] : "";
+        }
+
+        function saveColorImages() {
+            colorImagesInput.value = JSON.stringify(colorImages);
+        }
+
+        function updateColorImages() {
+            const colors = colorsInput.value
+                .split(/[\r\n,;]+/)
+                .map(color => color.trim())
+                .filter(color => color.length > 0);
+
+            const uniqueColors = [...new Set(
+                colors.map(color => color.toLowerCase())
+            )];
+
+            const normalizedColors = [];
+
+            uniqueColors.forEach(lowerColor => {
+                const originalColor = colors.find(
+                    color => color.toLowerCase() === lowerColor
+                );
+
+                normalizedColors.push(originalColor);
+            });
+
+            // Сохраняем старые ссылки для цветов, которые остались в списке
+            const newImages = {};
+
+            normalizedColors.forEach(color => {
+                newImages[color] = getSavedImage(color);
+            });
+
+            colorImages = newImages;
+            colorImagesContainer.innerHTML = "";
+
+            if (normalizedColors.length === 0) {
+                const emptyMessage = document.createElement("div");
+                emptyMessage.className = "color-image-empty";
+                emptyMessage.textContent =
+                    "Сначала укажите цвета товара в поле выше. Здесь появятся поля для фотографий.";
+                colorImagesContainer.appendChild(emptyMessage);
+
+                saveColorImages();
+                return;
+            }
+
+            normalizedColors.forEach(color => {
+                const item = document.createElement("div");
+                item.className = "color-image-item";
+
+                const title = document.createElement("h3");
+                title.textContent = color;
+
+                const field = document.createElement("div");
+                field.className = "editor-field";
+
+                const label = document.createElement("label");
+                label.textContent = "Ссылка на фотографию";
+
+                const input = document.createElement("input");
+                input.type = "url";
+                input.className = "form-control";
+                input.placeholder = "https://example.com/" + encodeURIComponent(color) + ".jpg";
+                input.value = colorImages[color] || "";
+
+                const hint = document.createElement("span");
+                hint.className = "editor-hint";
+                hint.textContent =
+                    "Оставьте пустым, если для этого цвета нужна основная фотография товара.";
+
+                const preview = document.createElement("div");
+                preview.className = "color-image-preview";
+
+                const previewImage = document.createElement("img");
+                previewImage.alt = "Фотография цвета " + color;
+
+                preview.appendChild(previewImage);
+
+                function updatePreview() {
+                    const url = input.value.trim();
+
+                    colorImages[color] = url;
+                    saveColorImages();
+
+                    if (!url) {
+                        preview.style.display = "none";
+                        previewImage.removeAttribute("src");
+                        return;
+                    }
+
+                    previewImage.onload = function () {
+                        preview.style.display = "block";
+                    };
+
+                    previewImage.onerror = function () {
+                        preview.style.display = "none";
+                    };
+
+                    previewImage.src = url;
+                }
+
+                input.addEventListener("input", updatePreview);
+
+                field.appendChild(label);
+                field.appendChild(input);
+                field.appendChild(hint);
+                field.appendChild(preview);
+
+                item.appendChild(title);
+                item.appendChild(field);
+
+                colorImagesContainer.appendChild(item);
+
+                updatePreview();
+            });
+
+            saveColorImages();
+        }
+
+        colorsInput.addEventListener("input", updateColorImages);
+
+        updateColorImages();
     </script>
 }

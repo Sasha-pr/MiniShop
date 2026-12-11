@@ -1,4 +1,3 @@
-
 using System.Text.Json;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
@@ -47,6 +46,96 @@ public class CartController : Controller
             JsonSerializer.Serialize(cart));
     }
 
+    // Получаем список цветов товара.
+    private static List<string> GetProductColors(Product product)
+    {
+        if (string.IsNullOrWhiteSpace(product.Colors))
+            return new List<string>();
+
+        return product.Colors
+            .Split(
+                new[] { '\r', '\n', ',', ';' },
+                StringSplitOptions.RemoveEmptyEntries)
+            .Select(color => color.Trim())
+            .Where(color => !string.IsNullOrWhiteSpace(color))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+    }
+
+    // Получаем фотографию товара для выбранного цвета.
+    // Если отдельная фотография не задана, используем основную.
+    private static string GetColorImageUrl(
+        Product product,
+        string? color)
+    {
+        if (string.IsNullOrWhiteSpace(color) ||
+            string.IsNullOrWhiteSpace(product.ColorImages))
+        {
+            return product.ImageUrl ?? "";
+        }
+
+        try
+        {
+            var images =
+                JsonSerializer.Deserialize<Dictionary<string, string>>(
+                    product.ColorImages);
+
+            if (images != null)
+            {
+                var image = images.FirstOrDefault(x =>
+                    string.Equals(
+                        x.Key.Trim(),
+                        color.Trim(),
+                        StringComparison.OrdinalIgnoreCase));
+
+                if (!string.IsNullOrWhiteSpace(image.Value))
+                {
+                    return image.Value.Trim();
+                }
+            }
+        }
+        catch (JsonException)
+        {
+            // Если JSON повреждён, используем основное изображение.
+        }
+        catch (ArgumentNullException)
+        {
+            // Если данные отсутствуют, используем основное изображение.
+        }
+
+        return product.ImageUrl ?? "";
+    }
+
+    // Проверяем выбранный цвет и возвращаем его точное название.
+    private static bool TryGetProductColor(
+        Product product,
+        string? selectedColor,
+        out string color)
+    {
+        color = "";
+
+        var availableColors = GetProductColors(product);
+
+        // Если у товара нет вариантов цвета, выбор не требуется.
+        if (availableColors.Count == 0)
+            return string.IsNullOrWhiteSpace(selectedColor);
+
+        if (string.IsNullOrWhiteSpace(selectedColor))
+            return false;
+
+        var foundColor = availableColors.FirstOrDefault(
+            x => string.Equals(
+                x,
+                selectedColor.Trim(),
+                StringComparison.OrdinalIgnoreCase));
+
+        if (foundColor == null)
+            return false;
+
+        color = foundColor;
+        return true;
+    }
+
     private async Task<List<CartItem>> GetCartAsync()
     {
         if (!IsLoggedIn)
@@ -60,12 +149,13 @@ public class CartController : Controller
                 Name = x.Name,
                 Price = x.Price,
                 ImageUrl = x.ImageUrl,
-                Quantity = x.Quantity
+                Quantity = x.Quantity,
+                Color = x.Color
             })
             .ToListAsync();
     }
 
-    // Создание уведомления для авторизованного пользователя
+    // Создание уведомления для авторизованного пользователя.
     private void AddNotification(
         string userId,
         int productId,
@@ -94,7 +184,7 @@ public class CartController : Controller
             if (product != null)
             {
                 item.Name = product.Name;
-                item.ImageUrl = product.ImageUrl;
+                item.ImageUrl = GetColorImageUrl(product, item.Color);
                 item.Price = product.DiscountedPrice;
             }
         }
@@ -113,7 +203,7 @@ public class CartController : Controller
                 if (product != null)
                 {
                     dbItem.Name = product.Name;
-                    dbItem.ImageUrl = product.ImageUrl;
+                    dbItem.ImageUrl = GetColorImageUrl(product, dbItem.Color);
                     dbItem.Price = product.DiscountedPrice;
                 }
             }
@@ -127,6 +217,7 @@ public class CartController : Controller
 
         var cartProductIds = cart
             .Select(x => x.ProductId)
+            .Distinct()
             .ToList();
 
         var cartCategories = await _db.Products
@@ -166,17 +257,29 @@ public class CartController : Controller
 
     [HttpPost]
     [ValidateAntiForgeryToken]
-    public async Task<IActionResult> Add(int id)
+    public async Task<IActionResult> Add(int id, string? color = null)
     {
         var product = await _db.Products
             .FirstOrDefaultAsync(p => p.Id == id);
 
         if (product == null)
-            return NotFound(new { message = "Товар не найден." });
+        {
+            return NotFound(new
+            {
+                message = "Товар не найден."
+            });
+        }
 
-        var cart = await GetCartAsync();
-        var cartItem = cart.FirstOrDefault(x => x.ProductId == id);
-        var quantityInCart = cartItem?.Quantity ?? 0;
+        // Проверяем, что выбранный цвет действительно доступен.
+        if (!TryGetProductColor(product, color, out var selectedColor))
+        {
+            return BadRequest(new
+            {
+                message = GetProductColors(product).Count > 0
+                    ? "Выберите один из доступных цветов товара."
+                    : "Для этого товара выбор цвета не предусмотрен."
+            });
+        }
 
         if (product.StockQuantity <= 0)
         {
@@ -186,7 +289,14 @@ public class CartController : Controller
             });
         }
 
-        if (quantityInCart >= product.StockQuantity)
+        var cart = await GetCartAsync();
+
+        // Остаток общий для всех цветов одного товара.
+        int totalQuantityInCart = cart
+            .Where(x => x.ProductId == id)
+            .Sum(x => x.Quantity);
+
+        if (totalQuantityInCart >= product.StockQuantity)
         {
             return BadRequest(new
             {
@@ -195,11 +305,14 @@ public class CartController : Controller
         }
 
         var price = product.DiscountedPrice;
+        var selectedImageUrl = GetColorImageUrl(product, selectedColor);
 
         if (IsLoggedIn)
         {
             var item = await _db.UserCartItems.FirstOrDefaultAsync(
-                x => x.UserId == UserId && x.ProductId == id);
+                x => x.UserId == UserId &&
+                     x.ProductId == id &&
+                     x.Color == selectedColor);
 
             if (item == null)
             {
@@ -209,8 +322,9 @@ public class CartController : Controller
                     ProductId = product.Id,
                     Name = product.Name,
                     Price = price,
-                    ImageUrl = product.ImageUrl,
-                    Quantity = 1
+                    ImageUrl = selectedImageUrl,
+                    Quantity = 1,
+                    Color = selectedColor
                 });
             }
             else
@@ -218,13 +332,17 @@ public class CartController : Controller
                 item.Quantity++;
                 item.Price = price;
                 item.Name = product.Name;
-                item.ImageUrl = product.ImageUrl;
+                item.ImageUrl = selectedImageUrl;
             }
+
+            string colorText = string.IsNullOrWhiteSpace(selectedColor)
+                ? ""
+                : $" Цвет: {selectedColor}.";
 
             AddNotification(
                 UserId,
                 product.Id,
-                $"Товар «{product.Name}» добавлен в корзину.");
+                $"Товар «{product.Name}» добавлен в корзину.{colorText}");
 
             await _db.SaveChangesAsync();
 
@@ -241,7 +359,13 @@ public class CartController : Controller
         }
 
         var sessionCart = GetSessionCart();
-        var sessionItem = sessionCart.FirstOrDefault(x => x.ProductId == id);
+
+        var sessionItem = sessionCart.FirstOrDefault(
+            x => x.ProductId == id &&
+                 string.Equals(
+                     x.Color ?? "",
+                     selectedColor,
+                     StringComparison.OrdinalIgnoreCase));
 
         if (sessionItem == null)
         {
@@ -250,8 +374,9 @@ public class CartController : Controller
                 ProductId = product.Id,
                 Name = product.Name,
                 Price = price,
-                ImageUrl = product.ImageUrl,
-                Quantity = 1
+                ImageUrl = selectedImageUrl,
+                Quantity = 1,
+                Color = selectedColor
             });
         }
         else
@@ -259,7 +384,7 @@ public class CartController : Controller
             sessionItem.Quantity++;
             sessionItem.Price = price;
             sessionItem.Name = product.Name;
-            sessionItem.ImageUrl = product.ImageUrl;
+            sessionItem.ImageUrl = selectedImageUrl;
         }
 
         SaveSessionCart(sessionCart);
@@ -293,14 +418,23 @@ public class CartController : Controller
             return RedirectToAction(nameof(Index));
         }
 
+        // Если у рекомендованного товара есть цвета,
+        // сначала отправляем покупателя на страницу выбора цвета.
+        if (GetProductColors(product).Count > 0)
+        {
+            return RedirectToAction(
+                "Details",
+                "Products",
+                new { id = product.Id });
+        }
+
         if (IsLoggedIn)
         {
-            var item = await _db.UserCartItems
-                .FirstOrDefaultAsync(x =>
-                    x.UserId == UserId &&
-                    x.ProductId == id);
+            var cart = await GetCartAsync();
 
-            int quantityInCart = item?.Quantity ?? 0;
+            int quantityInCart = cart
+                .Where(x => x.ProductId == id)
+                .Sum(x => x.Quantity);
 
             if (quantityInCart >= product.StockQuantity)
             {
@@ -309,6 +443,12 @@ public class CartController : Controller
 
                 return RedirectToAction(nameof(Index));
             }
+
+            var item = await _db.UserCartItems
+                .FirstOrDefaultAsync(x =>
+                    x.UserId == UserId &&
+                    x.ProductId == id &&
+                    x.Color == "");
 
             if (item == null)
             {
@@ -319,7 +459,8 @@ public class CartController : Controller
                     Name = product.Name,
                     Price = product.DiscountedPrice,
                     ImageUrl = product.ImageUrl,
-                    Quantity = 1
+                    Quantity = 1,
+                    Color = ""
                 });
             }
             else
@@ -341,10 +482,9 @@ public class CartController : Controller
         {
             var cart = GetSessionCart();
 
-            var item = cart.FirstOrDefault(x =>
-                x.ProductId == id);
-
-            int quantityInCart = item?.Quantity ?? 0;
+            int quantityInCart = cart
+                .Where(x => x.ProductId == id)
+                .Sum(x => x.Quantity);
 
             if (quantityInCart >= product.StockQuantity)
             {
@@ -354,6 +494,10 @@ public class CartController : Controller
                 return RedirectToAction(nameof(Index));
             }
 
+            var item = cart.FirstOrDefault(
+                x => x.ProductId == id &&
+                     string.IsNullOrWhiteSpace(x.Color));
+
             if (item == null)
             {
                 cart.Add(new CartItem
@@ -362,7 +506,8 @@ public class CartController : Controller
                     Name = product.Name,
                     Price = product.DiscountedPrice,
                     ImageUrl = product.ImageUrl,
-                    Quantity = 1
+                    Quantity = 1,
+                    Color = ""
                 });
             }
             else
@@ -438,6 +583,8 @@ public class CartController : Controller
                 break;
             }
 
+            // Проверка и списание выполняются для каждой позиции.
+            // Поэтому суммарное количество всех цветов не превысит остаток.
             int updatedRows = await _db.Products
                 .Where(p =>
                     p.Id == item.ProductId &&
@@ -455,7 +602,7 @@ public class CartController : Controller
             }
 
             item.Name = product.Name;
-            item.ImageUrl = product.ImageUrl;
+            item.ImageUrl = GetColorImageUrl(product, item.Color);
             item.Price = product.DiscountedPrice;
         }
 
@@ -463,14 +610,28 @@ public class CartController : Controller
         {
             await transaction.RollbackAsync();
 
-            var unavailableCartItem = await _db.UserCartItems
-                .FirstOrDefaultAsync(x =>
-                    x.UserId == user.Id &&
-                    x.ProductId == unavailableProductId);
-
-            if (unavailableCartItem != null)
+            if (IsLoggedIn)
             {
-                _db.UserCartItems.Remove(unavailableCartItem);
+                // Удаляем все цветовые варианты недоступного товара.
+                var unavailableItems = await _db.UserCartItems
+                    .Where(x =>
+                        x.UserId == user.Id &&
+                        x.ProductId == unavailableProductId)
+                    .ToListAsync();
+
+                if (unavailableItems.Count > 0)
+                {
+                    _db.UserCartItems.RemoveRange(unavailableItems);
+                }
+            }
+            else
+            {
+                var sessionCart = GetSessionCart();
+
+                sessionCart.RemoveAll(
+                    x => x.ProductId == unavailableProductId);
+
+                SaveSessionCart(sessionCart);
             }
 
             var productStillExists = await _db.Products
@@ -530,22 +691,26 @@ public class CartController : Controller
             ProductId = x.ProductId,
             ProductName = x.Name,
             Price = x.Price,
-            Quantity = x.Quantity
+            Quantity = x.Quantity,
+            Color = x.Color
         }).ToList();
 
         _db.Orders.Add(order);
 
-        var cartItems = await _db.UserCartItems
-            .Where(x => x.UserId == user.Id)
-            .ToListAsync();
+        if (IsLoggedIn)
+        {
+            var cartItems = await _db.UserCartItems
+                .Where(x => x.UserId == user.Id)
+                .ToListAsync();
 
-        _db.UserCartItems.RemoveRange(cartItems);
+            _db.UserCartItems.RemoveRange(cartItems);
+        }
 
         SaveSessionCart(new List<CartItem>());
 
         await _db.SaveChangesAsync();
 
-        // Уведомление об успешном оформлении заказа
+        // Уведомление об успешном оформлении заказа.
         AddNotification(
             user.Id,
             order.Items.FirstOrDefault()?.ProductId ?? 0,
@@ -564,16 +729,21 @@ public class CartController : Controller
 
     [HttpPost]
     [ValidateAntiForgeryToken]
-    public async Task<IActionResult> Remove(int id)
+    public async Task<IActionResult> Remove(
+        int id,
+        string? color = null)
     {
         string productName = "Товар";
+
+        color = color?.Trim() ?? "";
 
         if (IsLoggedIn)
         {
             var item = await _db.UserCartItems
                 .FirstOrDefaultAsync(x =>
                     x.UserId == UserId &&
-                    x.ProductId == id);
+                    x.ProductId == id &&
+                    x.Color == color);
 
             if (item != null)
             {
@@ -581,10 +751,14 @@ public class CartController : Controller
 
                 _db.UserCartItems.Remove(item);
 
+                string colorText = string.IsNullOrWhiteSpace(item.Color)
+                    ? ""
+                    : $" (цвет: {item.Color})";
+
                 AddNotification(
                     UserId,
                     id,
-                    $"Товар «{productName}» удалён из корзины.");
+                    $"Товар «{productName}»{colorText} удалён из корзины.");
 
                 await _db.SaveChangesAsync();
             }
@@ -592,7 +766,13 @@ public class CartController : Controller
         else
         {
             var cart = GetSessionCart();
-            var item = cart.FirstOrDefault(x => x.ProductId == id);
+
+            var item = cart.FirstOrDefault(
+                x => x.ProductId == id &&
+                     string.Equals(
+                         x.Color ?? "",
+                         color,
+                         StringComparison.OrdinalIgnoreCase));
 
             if (item != null)
             {
@@ -628,10 +808,8 @@ public class CartController : Controller
                 await _db.SaveChangesAsync();
             }
         }
-        else
-        {
-            SaveSessionCart(new List<CartItem>());
-        }
+
+        SaveSessionCart(new List<CartItem>());
 
         return RedirectToAction(nameof(Index));
     }

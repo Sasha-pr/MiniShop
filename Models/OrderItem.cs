@@ -1,4 +1,3 @@
-
 namespace MiniShop.Models;
 
 public class OrderItem
@@ -10,6 +9,9 @@ public class OrderItem
     public int ProductId { get; set; }
 
     public string ProductName { get; set; } = "";
+
+    // Цвет товара в заказе
+    public string Color { get; set; } = "";
 
     public decimal Price { get; set; }
 

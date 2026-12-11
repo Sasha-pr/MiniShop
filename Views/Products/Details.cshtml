@@ -1,4 +1,5 @@
 @using MiniShop.Models
+@using System.Text.Json
 @model Product
 
 @{
@@ -15,6 +16,49 @@
         : 0;
 
     int totalReviews = reviews.Count;
+
+    var productColors = (Model.Colors ?? "")
+        .Split(
+            new[] { '\r', '\n', ',', ';' },
+            StringSplitOptions.RemoveEmptyEntries)
+        .Select(color => color.Trim())
+        .Where(color => !string.IsNullOrWhiteSpace(color))
+        .Distinct(StringComparer.OrdinalIgnoreCase)
+        .ToList();
+
+    bool hasColors = productColors.Count > 0;
+
+    // Загружаем ссылки на изображения отдельных цветов.
+    var colorImages = new Dictionary<string, string>(
+        StringComparer.OrdinalIgnoreCase);
+
+    try
+    {
+        if (!string.IsNullOrWhiteSpace(Model.ColorImages))
+        {
+            var savedImages =
+                JsonSerializer.Deserialize<Dictionary<string, string>>(
+                    Model.ColorImages);
+
+            if (savedImages != null)
+            {
+                foreach (var image in savedImages)
+                {
+                    if (!string.IsNullOrWhiteSpace(image.Key) &&
+                        !string.IsNullOrWhiteSpace(image.Value))
+                    {
+                        colorImages[image.Key.Trim()] = image.Value.Trim();
+                    }
+                }
+            }
+        }
+    }
+    catch (JsonException)
+    {
+        // Если JSON повреждён, используем основное изображение товара.
+    }
+
+    string defaultImageUrl = Model.ImageUrl ?? "";
 }
 
 <style>
@@ -188,6 +232,82 @@
         line-height: 1.85;
         white-space: pre-wrap;
         overflow-wrap: anywhere;
+    }
+
+    /* Выбор цвета */
+
+    .shop-details .product-color-options {
+        margin: 22px 0;
+        padding: 17px;
+        border: 1px solid #E5EAE5;
+        border-radius: 12px;
+        background: #F8FAF7;
+    }
+
+    .shop-details .product-color-title {
+        display: block;
+        margin-bottom: 13px;
+        color: #26332D;
+        font-size: 14px;
+        font-weight: 750;
+    }
+
+    .shop-details .color-list {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 9px;
+    }
+
+    .shop-details .color-option {
+        position: relative;
+        display: inline-flex;
+        align-items: center;
+        cursor: pointer;
+    }
+
+    .shop-details .color-option input {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        opacity: 0;
+    }
+
+    .shop-details .color-option span {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        min-height: 39px;
+        padding: 9px 15px;
+        border: 1px solid #DCE5DD;
+        border-radius: 9px;
+        background: #fff;
+        color: #35443A;
+        font-size: 13px;
+        font-weight: 650;
+        transition: .2s ease;
+    }
+
+    .shop-details .color-option:hover span {
+        border-color: #8AA694;
+        background: #F0F6F1;
+    }
+
+    .shop-details .color-option input:checked + span {
+        border-color: #587563;
+        background: #EAF0EB;
+        color: #263C35;
+        box-shadow: 0 0 0 1px #587563;
+    }
+
+    .shop-details .color-option input:focus-visible + span {
+        outline: 2px solid #8AA694;
+        outline-offset: 3px;
+    }
+
+    .shop-details .color-hint {
+        margin: 12px 0 0;
+        color: #78827B;
+        font-size: 12px;
     }
 
     .shop-details .product-actions {
@@ -493,19 +613,19 @@
     }
 
     .shop-details .review-form textarea {
-    width: 100%;
-    min-height: 65px;
-    height: 65px;
-    padding: 10px 12px;
-    border: 1px solid #DCE5DD;
-    border-radius: 9px;
-    background: #fff;
-    color: #26332D;
-    font-family: inherit;
-    font-size: 13px;
-    line-height: 1.4;
-    resize: vertical;
-}
+        width: 100%;
+        min-height: 65px;
+        height: 65px;
+        padding: 10px 12px;
+        border: 1px solid #DCE5DD;
+        border-radius: 9px;
+        background: #fff;
+        color: #26332D;
+        font-family: inherit;
+        font-size: 13px;
+        line-height: 1.4;
+        resize: vertical;
+    }
 
     .shop-details .review-form textarea:focus {
         outline: 2px solid #8AA694;
@@ -655,7 +775,10 @@
     <section class="product-layout">
 
         <div class="product-photo">
-            <img src="@Model.ImageUrl" alt="@Model.Name" />
+            <img id="product-main-image"
+                 src="@defaultImageUrl"
+                 data-default-image="@defaultImageUrl"
+                 alt="@Model.Name" />
         </div>
 
         <div class="product-info">
@@ -737,15 +860,70 @@
                 @Model.Description
             </p>
 
+            @if (hasColors && Model.StockQuantity > 0)
+            {
+                <div class="product-color-options">
+                    <span class="product-color-title">
+                        Выберите цвет:
+                    </span>
+
+                    <div class="color-list">
+                        @foreach (var color in productColors)
+                        {
+                            var colorId = $"product-color-{Model.Id}-{productColors.IndexOf(color)}";
+
+                            string colorImageUrl = "";
+
+                            if (colorImages.TryGetValue(color, out var savedImage))
+                            {
+                                colorImageUrl = savedImage;
+                            }
+
+                            <label class="color-option"
+                                   for="@colorId">
+
+                                <input type="radio"
+                                       id="@colorId"
+                                       name="selectedColor"
+                                       value="@color"
+                                       data-image-url="@colorImageUrl"
+                                       form="add-to-cart-form" />
+
+                                <span>@color</span>
+                            </label>
+                        }
+                    </div>
+
+                    <p class="color-hint">
+                        Перед добавлением товара в корзину необходимо выбрать цвет.
+                    </p>
+                </div>
+            }
+
             <div class="product-actions">
 
                 @if (Model.StockQuantity > 0)
                 {
-                    <button class="button-dark"
-                            type="button"
-                            data-add-to-cart="@Model.Id">
-                        Добавить в корзину
-                    </button>
+                    @if (hasColors)
+                    {
+                        <form id="add-to-cart-form">
+                            <button class="button-dark"
+                                    type="button"
+                                    data-add-to-cart="@Model.Id"
+                                    id="add-to-cart-button"
+                                    disabled>
+                                Сначала выберите цвет
+                            </button>
+                        </form>
+                    }
+                    else
+                    {
+                        <button class="button-dark"
+                                type="button"
+                                data-add-to-cart="@Model.Id">
+                            Добавить в корзину
+                        </button>
+                    }
                 }
                 else
                 {
@@ -1075,6 +1253,80 @@
 </div>
 
 <script>
+    // Управление выбором цвета и сменой фотографии.
+    const colorInputs = document.querySelectorAll(
+        '.product-color-options input[name="selectedColor"]'
+    );
+
+    const addToCartButton = document.getElementById("add-to-cart-button");
+    const mainProductImage = document.getElementById("product-main-image");
+
+    const defaultImageUrl = mainProductImage
+        ? mainProductImage.dataset.defaultImage || ""
+        : "";
+
+    let showingColorImage = false;
+
+    // Меняем фотографию в зависимости от выбранного цвета.
+    function changeProductImage(selectedColor) {
+        if (!selectedColor || !mainProductImage) {
+            return;
+        }
+
+        const colorImageUrl =
+            selectedColor.dataset.imageUrl || "";
+
+        if (colorImageUrl.trim() !== "") {
+            showingColorImage = true;
+            mainProductImage.src = colorImageUrl;
+        } else {
+            showingColorImage = false;
+            mainProductImage.src = defaultImageUrl;
+        }
+    }
+
+    // Если фотография выбранного цвета не загрузилась,
+    // возвращаем основное изображение товара.
+    if (mainProductImage) {
+        mainProductImage.addEventListener("error", function () {
+            if (showingColorImage) {
+                showingColorImage = false;
+                mainProductImage.src = defaultImageUrl;
+                return;
+            }
+
+            // Если не загрузилась даже основная фотография,
+            // прекращаем повторные попытки загрузки.
+            mainProductImage.removeAttribute("src");
+        });
+    }
+
+    if (colorInputs.length > 0) {
+        colorInputs.forEach(input => {
+            input.addEventListener("change", function () {
+                const selectedColor = document.querySelector(
+                    '.product-color-options input[name="selectedColor"]:checked'
+                );
+
+                if (selectedColor) {
+                    // Меняем фотографию товара.
+                    changeProductImage(selectedColor);
+
+                    // Обновляем кнопку добавления в корзину.
+                    if (addToCartButton) {
+                        addToCartButton.disabled = false;
+                        addToCartButton.textContent =
+                            "Добавить в корзину — " + selectedColor.value;
+                    }
+                } else if (addToCartButton) {
+                    addToCartButton.disabled = true;
+                    addToCartButton.textContent = "Сначала выберите цвет";
+                }
+            });
+        });
+    }
+
+    // Существующая логика лайков.
     const likeForm = document.getElementById("like-form");
 
     if (likeForm) {
